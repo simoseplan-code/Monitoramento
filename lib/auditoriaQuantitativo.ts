@@ -7,7 +7,8 @@
 //   3) texto           – nome/descrição da ação cita "7.427,70 M²" e o cadastro diz outra coisa (inclusive erro de vírgula ×10/×100/×1000);
 //   4) estatística     – quantidade e custo por unidade muito longe da mediana da própria tipologia+unidade;
 //   5) limites         – quantidades impossíveis para a unidade (ex.: milhões de m²);
-//   6) traçado (KML)   – quantidade em km/m muito diferente da extensão do KML da ação.
+//   6) traçado (KML)   – quantidade em km/m muito diferente da extensão do KML da ação;
+//   7) eixo            – o eixo da ação foge do que quase todas as ações da mesma tipologia usam.
 
 import { TIPOLOGIA_UNIDADE_MAP, UNIDADES_VALIDAS } from "@/lib/unidadeQuantidade/sugestao";
 
@@ -27,6 +28,7 @@ export type ObraAuditoria = {
   nome: string;
   descricao: string | null;
   orgao: string | null;
+  eixo: string | null;
   status: string | null;
   estagio: string | null;
   tipologia: string | null;
@@ -45,6 +47,7 @@ export type LinhaAuditoria = {
   id: string;
   nome: string;
   orgao: string | null;
+  eixo: string | null;
   status: string | null;
   estagio: string | null;
   tipologia: string | null;
@@ -66,6 +69,9 @@ export type ResumoTipologia = {
   shareDominante: number;
   medianaQtd: number | null;
   medianaCusto: number | null;
+  /** Eixo em que a maioria das ações da tipologia está (base toda). */
+  eixoDominante: string | null;
+  shareEixo: number;
 };
 
 export const TITULOS_PROBLEMA: Record<string, string> = {
@@ -84,6 +90,7 @@ export const TITULOS_PROBLEMA: Record<string, string> = {
   unidade_fracionada: "Quantidade quebrada em UNIDADE",
   custo_unitario: "Custo por unidade fora do padrão",
   km_tracado: "Quantidade diferente do traçado (KML)",
+  eixo_tipologia: "Eixo diferente do usual da tipologia",
 };
 
 // ---------- unidades ----------
@@ -202,6 +209,26 @@ export function auditar(obras: ObraAuditoria[]): { linhas: LinhaAuditoria[]; tip
     dominante.set(tip, { unidade, share: qtd / total, n: total });
   }
 
+  // Eixo usual de cada tipologia (conta todas as ações com tipologia e eixo, tenham ou não quantidade).
+  const eixosPorTipologia = new Map<string, Map<string, { qtd: number; nome: string }>>();
+  for (const o of obras) {
+    const tip = (o.tipologia ?? "").trim().toUpperCase();
+    const eixo = (o.eixo ?? "").trim();
+    if (!tip || !eixo) continue;
+    const m = eixosPorTipologia.get(tip) ?? new Map<string, { qtd: number; nome: string }>();
+    const k = eixo.toUpperCase();
+    const x = m.get(k) ?? { qtd: 0, nome: eixo };
+    x.qtd++;
+    m.set(k, x);
+    eixosPorTipologia.set(tip, m);
+  }
+  const eixoDominante = new Map<string, { chave: string; nome: string; share: number; n: number }>();
+  for (const [tip, m] of eixosPorTipologia) {
+    const total = Array.from(m.values()).reduce((s, v) => s + v.qtd, 0);
+    const [chave, v] = Array.from(m.entries()).sort((a, b) => b[1].qtd - a[1].qtd)[0];
+    eixoDominante.set(tip, { chave, nome: v.nome, share: v.qtd / total, n: total });
+  }
+
   // 2) Regras, obra por obra.
   const linhas: LinhaAuditoria[] = obras.map((o) => {
     const achados: Achado[] = [];
@@ -246,6 +273,19 @@ export function auditar(obras: ObraAuditoria[]): { linhas: LinhaAuditoria[]; tip
         titulo: TITULOS_PROBLEMA.unidade_minoria,
         detalhe: `${o.tipologia}: ${fmt(dom.share * 100, 0)}% das ${fmt(dom.n, 0)} ações usam ${dom.unidade}; esta usa ${unTxt}.`,
         sugestao: `Conferir se deveria ser ${dom.unidade}`,
+      });
+    }
+
+    // --- eixo x tipologia ---
+    const eixo = (o.eixo ?? "").trim();
+    const eixoUsual = tip ? eixoDominante.get(tip) : undefined;
+    if (eixo && eixoUsual && eixoUsual.n >= MIN_DOMINANTE && eixoUsual.share >= 0.85 && eixoUsual.chave !== eixo.toUpperCase()) {
+      add({
+        codigo: "eixo_tipologia",
+        gravidade: eixoUsual.share >= 0.95 ? "media" : "baixa",
+        titulo: TITULOS_PROBLEMA.eixo_tipologia,
+        detalhe: `${o.tipologia}: ${fmt(eixoUsual.share * 100, 0)}% das ${fmt(eixoUsual.n, 0)} ações estão no eixo “${eixoUsual.nome}”; esta está no eixo “${eixo}”.`,
+        sugestao: `Conferir se o eixo deveria ser “${eixoUsual.nome}” ou se a tipologia está errada`,
       });
     }
 
@@ -331,7 +371,7 @@ export function auditar(obras: ObraAuditoria[]): { linhas: LinhaAuditoria[]; tip
       }
     }
 
-    return { id: o.id, nome: o.nome, orgao: o.orgao, status: o.status, estagio: o.estagio, tipologia: o.tipologia, classificacao: o.classificacao, unidade: o.unidade, quantidade: o.quantidade, valor: o.valor, custoUnit, anoCriacao: o.anoCriacao ?? null, anoReceb: o.anoReceb ?? null, achados };
+    return { id: o.id, nome: o.nome, orgao: o.orgao, eixo: o.eixo, status: o.status, estagio: o.estagio, tipologia: o.tipologia, classificacao: o.classificacao, unidade: o.unidade, quantidade: o.quantidade, valor: o.valor, custoUnit, anoCriacao: o.anoCriacao ?? null, anoReceb: o.anoReceb ?? null, achados };
   });
 
   // 3) Resumo por tipologia.
@@ -348,7 +388,7 @@ export function auditar(obras: ObraAuditoria[]): { linhas: LinhaAuditoria[]; tip
     .map(([k, x]) => {
       const d = dominante.get(k);
       const g = d ? estat.get(chaveGrupo(k, d.unidade)) : undefined;
-      return { tipologia: x.nome, acoes: x.acoes, comProblema: x.comProblema, unidadeDominante: d?.unidade ?? null, shareDominante: d?.share ?? 0, medianaQtd: g?.medQtd ?? null, medianaCusto: g?.medCusto ?? null };
+      return { tipologia: x.nome, acoes: x.acoes, comProblema: x.comProblema, unidadeDominante: d?.unidade ?? null, shareDominante: d?.share ?? 0, medianaQtd: g?.medQtd ?? null, medianaCusto: g?.medCusto ?? null, eixoDominante: eixoDominante.get(k)?.nome ?? null, shareEixo: eixoDominante.get(k)?.share ?? 0 };
     })
     .sort((a, b) => b.comProblema - a.comProblema || b.acoes - a.acoes);
 

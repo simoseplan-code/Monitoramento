@@ -85,6 +85,7 @@ export default async function AnaliseCustosPage() {
     nome: o.nome_acao ?? "",
     descricao: o.descricao_acao,
     orgao: o.orgao,
+    eixo: null, // a análise de custos não usa o eixo (a regra de eixo não está entre as suspeitas daqui)
     status: o.status,
     estagio: null,
     tipologia: o.tipologia,

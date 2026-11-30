@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Download, ExternalLink, EyeOff, RotateCcw, Save } from "lucide-react";
 import { FiltroCheckbox } from "@/components/FiltroCheckbox";
 import { IdAcaoLink, urlAcaoSimo } from "@/components/IdAcaoLink";
@@ -35,6 +35,7 @@ type Linha = LinhaAuditoria & { grav: Gravidade | null; score: number; ignorada:
 const DEFINICOES: { chave: string; rotulo: string }[] = [
   { chave: "problema", rotulo: "Tipo de problema" },
   { chave: "gravidade", rotulo: "Gravidade" },
+  { chave: "eixo", rotulo: "Eixo" },
   { chave: "tipologia", rotulo: "Tipologia" },
   { chave: "unidade", rotulo: "Unidade" },
   { chave: "classificacao", rotulo: "Classificação" },
@@ -65,6 +66,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
   const [erroIgn, setErroIgn] = useState<string | null>(null);
   const [pagina, setPagina] = useState(1);
   const [abertoTip, setAbertoTip] = useState(false);
+  const [eixosAbertos, setEixosAbertos] = useState<Set<string>>(new Set());
 
   // Gravar filtro (um só, vale para todos).
   const [gravadoEm, setGravadoEm] = useState<string | null>(filtroGravado?.atualizadoEm ?? null);
@@ -93,6 +95,8 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
         return l.problema ? Array.from(new Set(l.achados.map((a) => a.titulo))) : ["(sem problema)"];
       case "gravidade":
         return [l.ignorada ? "Ignorada" : l.grav ? ROTULO_GRAV[l.grav] : "Sem problema"];
+      case "eixo":
+        return [vazio(l.eixo)];
       case "tipologia":
         return [vazio(l.tipologia)];
       case "unidade":
@@ -119,7 +123,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
     const q = busca.trim().toLowerCase();
     return todas.filter((l) => {
       if (idsLista.size && !idsLista.has(l.id)) return false;
-      if (q && !(l.id.includes(q) || l.nome.toLowerCase().includes(q) || (l.orgao ?? "").toLowerCase().includes(q) || (l.tipologia ?? "").toLowerCase().includes(q))) return false;
+      if (q && !(l.id.includes(q) || l.nome.toLowerCase().includes(q) || (l.orgao ?? "").toLowerCase().includes(q) || (l.tipologia ?? "").toLowerCase().includes(q) || (l.eixo ?? "").toLowerCase().includes(q))) return false;
       for (const d of DEFINICOES) {
         if (d.chave === "problema") continue;
         const sel = selecao[d.chave];
@@ -165,21 +169,43 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
     return { total: universo.length, ignoradas: universo.filter((l) => l.ignorada).length, comProblema: comProblema.length, porGrav, tipos: Array.from(porTipo, ([titulo, v]) => ({ titulo, ...v })).sort((a, b) => b.qtd - a.qtd) };
   }, [universo]);
 
-  const resumoTip = useMemo(() => {
+  // Resumo em dois níveis: eixo e, dentro dele, as tipologias (sempre dentro dos filtros da tela).
+  const resumoEixos = useMemo(() => {
     const dados = new Map(tipologias.map((t) => [t.tipologia.toUpperCase(), t]));
-    const m = new Map<string, { nome: string; acoes: number; comProblema: number }>();
+    type Conta = { nome: string; acoes: number; comProblema: number };
+    const eixos = new Map<string, Conta & { tipos: Map<string, Conta> }>();
     for (const l of universo) {
-      const nome = vazio(l.tipologia);
-      const k = nome.toUpperCase();
-      const x = m.get(k) ?? { nome, acoes: 0, comProblema: 0 };
-      x.acoes++;
-      if (l.problema) x.comProblema++;
-      m.set(k, x);
+      const nomeEixo = vazio(l.eixo);
+      const e = eixos.get(nomeEixo.toUpperCase()) ?? { nome: nomeEixo, acoes: 0, comProblema: 0, tipos: new Map<string, Conta>() };
+      eixos.set(nomeEixo.toUpperCase(), e);
+      const nomeTip = vazio(l.tipologia);
+      const t = e.tipos.get(nomeTip.toUpperCase()) ?? { nome: nomeTip, acoes: 0, comProblema: 0 };
+      e.tipos.set(nomeTip.toUpperCase(), t);
+      e.acoes++;
+      t.acoes++;
+      if (l.problema) {
+        e.comProblema++;
+        t.comProblema++;
+      }
     }
-    return Array.from(m.entries())
-      .map(([k, x]) => ({ ...x, ref: dados.get(k) }))
-      .sort((a, b) => b.comProblema - a.comProblema || b.acoes - a.acoes);
+    const ordem = (a: Conta, b: Conta) => b.comProblema - a.comProblema || b.acoes - a.acoes;
+    return Array.from(eixos.values())
+      .sort(ordem)
+      .map((e) => ({
+        ...e,
+        tipos: Array.from(e.tipos.entries())
+          .map(([k, t]) => ({ ...t, ref: dados.get(k) }))
+          .sort(ordem),
+      }));
   }, [universo, tipologias]);
+  const alternarEixo = (nome: string) =>
+    setEixosAbertos((s) => {
+      const n = new Set(s);
+      if (n.has(nome)) n.delete(nome);
+      else n.add(nome);
+      return n;
+    });
+  const pctDe = (parte: number, todo: number) => (todo ? ((parte / todo) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 }) + "%" : "-");
 
   const ativos = Object.entries(selecao).filter(([, v]) => v !== null).length + (busca ? 1 : 0) + (ids ? 1 : 0);
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / PAGINA));
@@ -275,7 +301,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
   }
 
   function exportar() {
-    const colunas = ["ID da Ação", "Link no SIMO", "Nome da Ação", "Órgão", "Ano de criação", "Ano de recebimento", "Tipologia", "Unidade", "Quantidade", "Valor (total do contrato)", "Custo por unidade", "Gravidade", "Problemas", "Detalhes", "Sugestões"];
+    const colunas = ["ID da Ação", "Link no SIMO", "Nome da Ação", "Órgão", "Ano de criação", "Ano de recebimento", "Eixo", "Tipologia", "Unidade", "Quantidade", "Valor (total do contrato)", "Custo por unidade", "Gravidade", "Problemas", "Detalhes", "Sugestões"];
     const dados = filtradas.map((l) =>
       [
         l.id,
@@ -284,6 +310,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
         l.orgao,
         l.anoCriacao,
         l.anoReceb,
+        l.eixo,
         l.tipologia,
         l.unidade,
         l.quantidade != null ? String(l.quantidade).replace(".", ",") : "",
@@ -324,7 +351,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
         <p className="mb-3 flex items-start gap-2 rounded-lg border border-status-warning/30 bg-status-warning-bg px-3 py-2 text-xs font-medium text-status-warning">
           <AlertTriangle size={15} className="mt-px shrink-0" />
           <span>
-            <strong>Análise em teste.</strong> Cruza tipologia, unidade de medida e quantidade de todas as ações para achar o que não faz sentido: unidade que não combina com a tipologia, quantidade diferente do texto da ação, quantidade ou custo por unidade muito fora do padrão, quantidade impossível e km diferente do traçado (KML). São <strong>indícios</strong>: cada problema mostra o motivo, e o ID abre a ação no SIMO para corrigir.
+            <strong>Análise em teste.</strong> Cruza eixo, tipologia, unidade de medida e quantidade de todas as ações para achar o que não faz sentido: eixo diferente do usual da tipologia, unidade que não combina com a tipologia, quantidade diferente do texto da ação, quantidade ou custo por unidade muito fora do padrão, quantidade impossível e km diferente do traçado (KML). São <strong>indícios</strong>: cada problema mostra o motivo, e o ID abre a ação no SIMO para corrigir.
           </span>
         </p>
 
@@ -334,7 +361,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
           ))}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <input value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); }} placeholder="Buscar ID, nome, órgão ou tipologia..." className={campo + " w-72"} />
+          <input value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); }} placeholder="Buscar ID, nome, órgão, eixo ou tipologia..." className={campo + " w-72"} />
           <input value={ids} onChange={(e) => { setIds(e.target.value); setPagina(1); }} placeholder="Só estes IDs (cole vários)..." className={campo + " w-64"} />
           <label className="flex items-center gap-2 text-xs text-ink-secondary">
             Mostrar
@@ -408,38 +435,80 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
       <section className="rounded-xl border border-black/5 bg-surface shadow-card">
         <button onClick={() => setAbertoTip((v) => !v)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs font-semibold text-ink-primary">
           {abertoTip ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          Resumo por tipologia <span className="font-normal text-ink-muted">· a unidade que a maioria usa, a quantidade típica (mediana) e quantas ações têm problema</span>
+          Resumo por eixo e tipologia <span className="font-normal text-ink-muted">· quantas ações têm problema em cada eixo; abra o eixo para ver as tipologias, a unidade da maioria e a quantidade típica</span>
         </button>
         {abertoTip && (
-          <div className="max-h-[420px] overflow-auto border-t border-black/5">
+          <div className="max-h-[480px] overflow-auto border-t border-black/5">
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-plane">
                 <tr className="text-left text-[11px] uppercase tracking-wide text-ink-muted">
-                  <th className="px-4 py-2">Tipologia</th>
+                  <th className="px-4 py-2">Eixo / Tipologia</th>
                   <th className="px-3 py-2 text-right">Ações</th>
                   <th className="px-3 py-2 text-right">Com problema</th>
                   <th className="px-3 py-2 text-right">%</th>
-                  <th className="px-3 py-2">Unidade da maioria</th>
-                  <th className="px-3 py-2 text-right">Quantidade típica</th>
-                  <th className="px-3 py-2 text-right">Custo típico por unidade</th>
+                  <th className="px-3 py-2" title="Da tipologia, na base toda">Unidade da maioria</th>
+                  <th className="px-3 py-2 text-right" title="Mediana da tipologia na unidade da maioria, base toda">Quantidade típica</th>
+                  <th className="px-3 py-2 text-right" title="Mediana da tipologia na unidade da maioria, base toda">Custo típico por unidade</th>
+                  <th className="px-3 py-2" title="Eixo em que a maioria das ações da tipologia está, na base toda">Eixo usual da tipologia</th>
                 </tr>
               </thead>
               <tbody>
-                {resumoTip.map((t) => (
-                  <tr key={t.nome} className="border-t border-black/5 hover:bg-plane/60">
-                    <td className="px-4 py-1.5">
-                      <button onClick={() => mudarSel("tipologia")(new Set([t.nome]))} className="font-medium text-ink-primary hover:underline" title="Filtrar por esta tipologia">
-                        {t.nome}
-                      </button>
-                    </td>
-                    <td className="tabular px-3 py-1.5 text-right">{inteiro(t.acoes)}</td>
-                    <td className={"tabular px-3 py-1.5 text-right " + (t.comProblema ? "font-medium text-status-critical" : "text-ink-muted")}>{inteiro(t.comProblema)}</td>
-                    <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{t.acoes ? ((t.comProblema / t.acoes) * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 }) + "%" : "-"}</td>
-                    <td className="px-3 py-1.5 text-ink-secondary">{t.ref?.unidadeDominante ? `${t.ref.unidadeDominante} (${(t.ref.shareDominante * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%)` : "-"}</td>
-                    <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{t.ref?.medianaQtd != null ? t.ref.medianaQtd.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "-"}</td>
-                    <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{t.ref?.medianaCusto != null ? brl(t.ref.medianaCusto) : "-"}</td>
+                {resumoEixos.map((e) => {
+                  const aberto = eixosAbertos.has(e.nome);
+                  return (
+                    <Fragment key={e.nome}>
+                      <tr className="border-t border-black/10 bg-plane/50 hover:bg-plane">
+                        <td className="px-4 py-2">
+                          <button onClick={() => alternarEixo(e.nome)} className="mr-1.5 inline-flex align-middle text-ink-muted" aria-label={aberto ? "Fechar eixo" : "Abrir eixo"}>
+                            {aberto ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                          </button>
+                          <button onClick={() => mudarSel("eixo")(new Set([e.nome]))} className="font-semibold text-ink-primary hover:underline" title="Filtrar a lista por este eixo">
+                            {e.nome}
+                          </button>
+                          <span className="ml-1.5 text-[11px] text-ink-muted">{e.tipos.length} tipologia(s)</span>
+                        </td>
+                        <td className="tabular px-3 py-2 text-right font-semibold">{inteiro(e.acoes)}</td>
+                        <td className={"tabular px-3 py-2 text-right font-semibold " + (e.comProblema ? "text-status-critical" : "text-ink-muted")}>{inteiro(e.comProblema)}</td>
+                        <td className="tabular px-3 py-2 text-right text-ink-secondary">{pctDe(e.comProblema, e.acoes)}</td>
+                        <td colSpan={4} />
+                      </tr>
+                      {aberto &&
+                        e.tipos.map((t) => {
+                          const foraDoUsual = !!t.ref?.eixoDominante && t.ref.shareEixo >= 0.85 && t.ref.eixoDominante.toUpperCase() !== e.nome.toUpperCase();
+                          return (
+                            <tr key={t.nome} className="border-t border-black/5 hover:bg-plane/60">
+                              <td className="py-1.5 pl-12 pr-3">
+                                <button
+                                  onClick={() => {
+                                    setSelecao((s) => ({ ...s, eixo: new Set([e.nome]), tipologia: new Set([t.nome]) }));
+                                    setPagina(1);
+                                  }}
+                                  className="text-left text-ink-primary hover:underline"
+                                  title="Filtrar a lista por este eixo e esta tipologia"
+                                >
+                                  {t.nome}
+                                </button>
+                              </td>
+                              <td className="tabular px-3 py-1.5 text-right">{inteiro(t.acoes)}</td>
+                              <td className={"tabular px-3 py-1.5 text-right " + (t.comProblema ? "font-medium text-status-critical" : "text-ink-muted")}>{inteiro(t.comProblema)}</td>
+                              <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{pctDe(t.comProblema, t.acoes)}</td>
+                              <td className="px-3 py-1.5 text-ink-secondary">{t.ref?.unidadeDominante ? `${t.ref.unidadeDominante} (${(t.ref.shareDominante * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%)` : "-"}</td>
+                              <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{t.ref?.medianaQtd != null ? t.ref.medianaQtd.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "-"}</td>
+                              <td className="tabular px-3 py-1.5 text-right text-ink-secondary">{t.ref?.medianaCusto != null ? brl(t.ref.medianaCusto) : "-"}</td>
+                              <td className={"px-3 py-1.5 " + (foraDoUsual ? "font-medium text-status-warning" : "text-ink-secondary")}>
+                                {t.ref?.eixoDominante ? `${t.ref.eixoDominante} (${(t.ref.shareEixo * 100).toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%)` : "-"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </Fragment>
+                  );
+                })}
+                {resumoEixos.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-6 text-center text-ink-muted">Nenhuma ação com esses filtros.</td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
@@ -454,7 +523,7 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
               <th className="px-3 py-2.5">Ação</th>
               <th className="px-3 py-2.5">Criada</th>
               <th className="px-3 py-2.5">Recebida</th>
-              <th className="px-3 py-2.5">Tipologia</th>
+              <th className="px-3 py-2.5">Eixo / Tipologia</th>
               <th className="px-3 py-2.5">Unidade</th>
               <th className="px-3 py-2.5 text-right">Quantidade</th>
               <th className="px-3 py-2.5 text-right">Valor</th>
@@ -478,7 +547,10 @@ export function NovaAnaliseTeste({ linhas, tipologias, filtroGravado, ehAdmin, a
                 </td>
                 <td className="tabular whitespace-nowrap px-3 py-2.5 text-ink-secondary">{l.anoCriacao ?? "-"}</td>
                 <td className="tabular whitespace-nowrap px-3 py-2.5 text-ink-secondary">{l.anoReceb ?? "-"}</td>
-                <td className="px-3 py-2.5 text-ink-secondary">{l.tipologia ?? "-"}</td>
+                <td className="max-w-[190px] px-3 py-2.5">
+                  <div className="text-ink-secondary">{l.tipologia ?? "-"}</div>
+                  <div className="text-[11px] text-ink-muted" title="Eixo">{l.eixo ?? "(sem eixo)"}</div>
+                </td>
                 <td className="whitespace-nowrap px-3 py-2.5 font-medium text-series-1">{l.unidade?.trim() || "-"}</td>
                 <td className="tabular whitespace-nowrap px-3 py-2.5 text-right font-medium text-series-1">{l.quantidade != null ? l.quantidade.toLocaleString("pt-BR", { maximumFractionDigits: 2 }) : "-"}</td>
                 <td className="tabular whitespace-nowrap px-3 py-2.5 text-right text-ink-secondary">{l.valor != null ? brl(l.valor) : "-"}</td>

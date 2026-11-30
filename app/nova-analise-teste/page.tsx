@@ -5,13 +5,14 @@ import { contarNovasAcoesPendentes } from "@/lib/novasAcoes";
 import { auditar, type ObraAuditoria } from "@/lib/auditoriaQuantitativo";
 import { NovaAnaliseTeste } from "./NovaAnaliseTeste";
 
-const COLUNAS = "id_acao, nome_acao, descricao_acao, orgao, status, estagio_atual, tipologia, classificacao, unidade_medida, quantidade, valor_original, valor_total, data_criacao, data_receb_definitivo, data_receb_provisorio";
+const COLUNAS = "id_acao, nome_acao, descricao_acao, orgao, status, estagio_atual, tipologia, classificacao, unidade_medida, quantidade, valor_original, valor_total, data_criacao, data_receb_definitivo, data_receb_provisorio, eixo:extra->>EIXO";
 
 type Obra = {
   id_acao: string;
   nome_acao: string | null;
   descricao_acao: string | null;
   orgao: string | null;
+  eixo: string | null;
   status: string | null;
   estagio_atual: string | null;
   tipologia: string | null;
@@ -69,6 +70,7 @@ export default async function NovaAnaliseTestePage() {
     nome: o.nome_acao ?? "",
     descricao: o.descricao_acao,
     orgao: o.orgao,
+    eixo: (o.eixo ?? "").trim() || null,
     status: o.status,
     estagio: o.estagio_atual,
     tipologia: o.tipologia,
@@ -118,7 +120,7 @@ export default async function NovaAnaliseTestePage() {
       isAdmin={!!profile?.is_admin}
       counts={{ acoes: totalAcoes ?? 0, pendentesAprovacao: pendentesAprovacao ?? 0, novasAcoesPendentes }}
       titulo="Nova análise em teste"
-      subtitulo={`Auditoria de tipologia, unidade de medida e quantidade · ${linhas.length.toLocaleString("pt-BR")} ação(ões) analisadas`}
+      subtitulo={`Auditoria de eixo, tipologia, unidade de medida e quantidade · ${linhas.length.toLocaleString("pt-BR")} ação(ões) analisadas`}
     >
       {obras.erro ? (
         <p className="rounded-lg bg-status-critical/10 px-3 py-2 text-xs text-status-critical">Falha ao carregar os dados: {obras.erro}</p>
