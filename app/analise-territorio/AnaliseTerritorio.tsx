@@ -1183,9 +1183,8 @@ function MapaTracados({ acoes, filtros, ehAdmin, comPct, detalhes = false }: { a
         for (const a of json.arquivos ?? []) {
           const comprimido = Uint8Array.from(atob(a.gz), (c) => c.charCodeAt(0));
           const bytes = await new Response(new Blob([comprimido]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-          // Nome do arquivo: "ID - nome da ação", sem os caracteres que o Windows não aceita.
-          const limpo = a.nome.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 70).replace(/[. ]+$/, "");
-          zip.file(`${a.id}${limpo ? ` - ${limpo}` : ""}.${a.ext}`, bytes);
+          // Nome do arquivo: só o ID da ação no SIMO (ex.: 12345.kml).
+          zip.file(`${a.id}.${a.ext}`, bytes);
           if (a.origem === "simo") doSimo++;
           else doMapa++;
         }
