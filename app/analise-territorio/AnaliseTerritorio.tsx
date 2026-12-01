@@ -966,6 +966,7 @@ function MapaTracados({ acoes, filtros, ehAdmin, comPct, detalhes = false }: { a
   const [subpastas, setSubpastas] = useState<"tipologia" | "status">("tipologia");
   const [baixando, setBaixando] = useState(false);
   const [excelKml, setExcelKml] = useState<{ feitos: number; total: number } | null>(null);
+  const [zipKml, setZipKml] = useState<{ feitos: number; total: number } | null>(null);
   const [avisoKml, setAvisoKml] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
   const ids = useMemo(() => acoes.map((a) => a.id), [acoes]);
@@ -1149,6 +1150,73 @@ function MapaTracados({ acoes, filtros, ehAdmin, comPct, detalhes = false }: { a
       setAvisoKml({ tipo: "erro", texto: "Sem conexão com o servidor." });
     } finally {
       setBaixando(false);
+    }
+  }
+
+  // ZIP com um arquivo KML por ação do filtro. Vem em lotes do servidor e o ZIP é montado aqui no navegador.
+  async function baixarKmlIndividuais() {
+    setAvisoKml(null);
+    const ids = acoes.map((a) => a.id);
+    setZipKml({ feitos: 0, total: ids.length });
+    try {
+      type Arquivo = { id: string; nome: string; ext: "kml" | "kmz"; origem: "simo" | "mapa"; gz: string };
+      type Resp = { arquivos?: Arquivo[]; sem?: string[]; restantes?: string[]; error?: string };
+      const { default: JSZip } = await import("jszip");
+      const zip = new JSZip();
+      const sem: string[] = [];
+      let doSimo = 0;
+      let doMapa = 0;
+      let fila = ids;
+      while (fila.length > 0) {
+        const lote = fila.slice(0, 60);
+        let json: Resp | null = null;
+        let ok = false;
+        for (let tentativa = 0; tentativa < 3 && !ok; tentativa++) {
+          const resp = await fetch("/api/territorios/kml-individual", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: lote }) }).catch(() => null);
+          json = resp ? await resp.json().catch(() => null) : null;
+          ok = !!resp?.ok && Array.isArray(json?.arquivos);
+        }
+        if (!ok || !json) {
+          setAvisoKml({ tipo: "erro", texto: json?.error ?? "Não consegui ler os KML (sem resposta do servidor). Tente de novo." });
+          return;
+        }
+        for (const a of json.arquivos ?? []) {
+          const comprimido = Uint8Array.from(atob(a.gz), (c) => c.charCodeAt(0));
+          const bytes = await new Response(new Blob([comprimido]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+          // Nome do arquivo: "ID - nome da ação", sem os caracteres que o Windows não aceita.
+          const limpo = a.nome.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 70).replace(/[. ]+$/, "");
+          zip.file(`${a.id}${limpo ? ` - ${limpo}` : ""}.${a.ext}`, bytes);
+          if (a.origem === "simo") doSimo++;
+          else doMapa++;
+        }
+        sem.push(...(json.sem ?? []));
+        const restantes = json.restantes ?? [];
+        fila = [...restantes, ...fila.slice(lote.length)];
+        setZipKml({ feitos: ids.length - fila.length, total: ids.length });
+        if (restantes.length === lote.length) {
+          setAvisoKml({ tipo: "erro", texto: "O servidor não conseguiu devolver nenhum arquivo deste lote. Tente de novo." });
+          return;
+        }
+      }
+      if (doSimo + doMapa === 0) {
+        setAvisoKml({ tipo: "erro", texto: "Nenhuma ação do filtro tem traçado guardado." });
+        return;
+      }
+      if (sem.length) zip.file("_acoes sem KML.txt", `Ações do filtro sem traçado guardado (${sem.length}):\r\n${sem.join("\r\n")}\r\n`);
+      const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `kmls-individuais-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setAvisoKml({ tipo: "ok", texto: `ZIP baixado com ${inteiro(doSimo + doMapa)} arquivo(s), um por ação: ${inteiro(doSimo)} original(is) do SIMO e ${inteiro(doMapa)} gerado(s) do mapa de obras${sem.length ? `; ${inteiro(sem.length)} ação(ões) sem traçado ficaram listadas em "_acoes sem KML.txt"` : ""}.` });
+    } catch {
+      setAvisoKml({ tipo: "erro", texto: "Não foi possível montar o ZIP dos KML." });
+    } finally {
+      setZipKml(null);
     }
   }
 
@@ -1337,6 +1405,15 @@ function MapaTracados({ acoes, filtros, ehAdmin, comPct, detalhes = false }: { a
         >
           {baixando ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           {baixando ? "Gerando KML..." : "Baixar KML"}
+        </button>
+        <button
+          onClick={baixarKmlIndividuais}
+          disabled={zipKml !== null || acoes.length === 0}
+          className="flex items-center gap-1.5 rounded-full bg-status-good px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+          title="Baixa um ZIP com um arquivo KML separado para cada ação do filtro (o original do SIMO; se não houver, o traçado do mapa de obras)"
+        >
+          {zipKml ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+          {zipKml ? `Juntando KML ${inteiro(zipKml.feitos)}/${inteiro(zipKml.total)}...` : "Baixar KML individual (ZIP)"}
         </button>
         <button
           onClick={baixarExcelKml}
