@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { coordsDoLinkGoogle, ehLinkGoogleMaps, hostGoogleMapsPermitido } from "@/lib/pesquisaPonto";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -20,7 +21,20 @@ export async function GET(request: NextRequest) {
   const { data: perfil } = await supabase.from("profiles").select("is_admin, status").eq("id", user.id).single();
   if (!perfil?.is_admin || perfil.status !== "aprovado") return NextResponse.json({ error: "Sem permissão." }, { status: 403 });
 
-  const q = (request.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 200);
+  const bruto = (request.nextUrl.searchParams.get("q") ?? "").trim();
+
+  // Link do Google Maps (curto ou longo): segue os redirecionamentos, só dentro do Google, e lê a coordenada do endereço final.
+  if (ehLinkGoogleMaps(bruto)) {
+    try {
+      const lugar = await lugarDoLinkGoogle(bruto.slice(0, 2000));
+      if (!lugar) return NextResponse.json({ error: "Não achei a coordenada nesse link do Google Maps. No Maps, toque no lugar, use Compartilhar > Copiar link, ou copie a coordenada." }, { status: 422 });
+      return NextResponse.json({ lugares: [lugar] }, { headers: { "Cache-Control": "no-store" } });
+    } catch {
+      return NextResponse.json({ error: "Não consegui abrir esse link do Google Maps. Tente de novo ou copie a coordenada." }, { status: 502 });
+    }
+  }
+
+  const q = bruto.slice(0, 200);
   if (q.length < 3) return NextResponse.json({ error: "Digite um endereço." }, { status: 400 });
 
   const url = new URL(NOMINATIM);
@@ -46,4 +60,25 @@ export async function GET(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "O serviço de endereços não respondeu. Tente de novo." }, { status: 502 });
   }
+}
+
+async function lugarDoLinkGoogle(link: string): Promise<{ lat: number; lon: number; nome: string } | null> {
+  let atual = link;
+  for (let salto = 0; salto < 6; salto++) {
+    const direto = coordsDoLinkGoogle(atual);
+    if (direto) return { lat: direto.lat, lon: direto.lon, nome: direto.nome ? `Google Maps: ${direto.nome}` : "Ponto do link do Google Maps" };
+    const u = new URL(atual);
+    if (!hostGoogleMapsPermitido(u.hostname)) return null;
+    const resp = await fetch(u, { redirect: "manual", headers: { "User-Agent": "Mozilla/5.0 (MonitoramentoObras)" }, signal: AbortSignal.timeout(10_000), cache: "no-store" });
+    const destino = resp.headers.get("location");
+    if (resp.status >= 300 && resp.status < 400 && destino) {
+      atual = new URL(destino, u).toString();
+      continue;
+    }
+    // Sem redirecionamento: às vezes a coordenada só aparece no corpo da página.
+    const corpo = (await resp.text()).slice(0, 500_000);
+    const c = coordsDoLinkGoogle(corpo);
+    return c ? { lat: c.lat, lon: c.lon, nome: c.nome ? `Google Maps: ${c.nome}` : "Ponto do link do Google Maps" } : null;
+  }
+  return null;
 }

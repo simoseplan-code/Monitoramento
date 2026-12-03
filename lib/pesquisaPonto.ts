@@ -71,3 +71,53 @@ export function lerCoordenadas(texto: string): { lat: number; lon: number } | nu
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   return { lat, lon };
 }
+
+/** Endereços de link do Google Maps que o servidor pode abrir (os curtos redirecionam para o longo). */
+export function ehLinkGoogleMaps(texto: string): boolean {
+  try {
+    const u = new URL(texto.trim());
+    return /^(https?:)$/.test(u.protocol) && hostGoogleMapsPermitido(u.hostname) && (u.hostname.endsWith("goo.gl") || u.pathname.startsWith("/maps") || u.hostname.startsWith("maps."));
+  } catch {
+    return false;
+  }
+}
+
+export function hostGoogleMapsPermitido(host: string): boolean {
+  return /^(maps\.app\.goo\.gl|goo\.gl|(www\.|maps\.)?google\.com(\.br)?|consent\.google\.com)$/i.test(host);
+}
+
+/**
+ * Coordenada de um link longo do Google Maps. Vale, nesta ordem: o alfinete do lugar (!3d LAT !4d LON),
+ * "q=" / "query=" / "ll=" com lat,lon, e por último o centro da tela (@LAT,LON).
+ */
+export function coordsDoLinkGoogle(link: string): { lat: number; lon: number; nome: string | null } | null {
+  let t = link;
+  try {
+    t = decodeURIComponent(link);
+  } catch {
+    /* fica como veio */
+  }
+  const ok = (a: string, b: string) => {
+    const lat = Number(a);
+    const lon = Number(b);
+    return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+  };
+  const nomeMatch = t.match(/\/maps\/place\/([^/@?]+)/);
+  const nome = nomeMatch ? nomeMatch[1].replace(/\+/g, " ").trim() || null : null;
+  const pinos = [...t.matchAll(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/g)];
+  if (pinos.length) {
+    const c = ok(pinos[pinos.length - 1][1], pinos[pinos.length - 1][2]);
+    if (c) return { ...c, nome };
+  }
+  const q = t.match(/[?&](?:q|query|ll|destination|center)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+  if (q) {
+    const c = ok(q[1], q[2]);
+    if (c) return { ...c, nome };
+  }
+  const centro = t.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (centro) {
+    const c = ok(centro[1], centro[2]);
+    if (c) return { ...c, nome };
+  }
+  return null;
+}

@@ -190,12 +190,12 @@ export function PesquisaPonto() {
       <div className="rounded-xl border border-black/5 bg-surface p-4 shadow-card">
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-[260px] flex-1 text-xs text-ink-muted">
-            Endereço ou coordenada (lat, lon)
+            Endereço, coordenada (lat, lon) ou link do Google Maps
             <input
               value={texto}
               onChange={(e) => setTexto(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && buscarEndereco()}
-              placeholder="Ex.: Av. Frei Serafim, 2000, Teresina  ou  -5.0892, -42.8016"
+              placeholder="Ex.: Av. Frei Serafim, 2000, Teresina  ·  -5.0892, -42.8016  ·  https://maps.app.goo.gl/..."
               className="mt-1 w-full rounded-lg border border-black/10 bg-plane px-3 py-2 text-sm text-ink-primary outline-none focus:border-series-1"
             />
           </label>
