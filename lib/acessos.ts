@@ -39,6 +39,7 @@ export const TELAS_E_ACESSOS: { grupo: string; tela: string; regra: Regra }[] = 
   { grupo: "Georreferenciamento", tela: "Sobreposições", regra: supervisores },
   { grupo: "Georreferenciamento", tela: "Verificação de bairros", regra: todosAprovados },
   { grupo: "Georreferenciamento", tela: "Mapa geral", regra: supervisores },
+  { grupo: "Georreferenciamento", tela: "Pesquisa ponto", regra: supervisores },
   { grupo: "Georreferenciamento", tela: "Mapa de Recursos Hídricos", regra: (f) => todosAprovados(f) || f === "digepi" },
   { grupo: "Medições", tela: "Compatibilização de medições", regra: todosAprovados },
 ];

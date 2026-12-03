@@ -34,6 +34,7 @@ import {
   Scale,
   FlaskConical,
   TrendingUp,
+  LocateFixed,
   type LucideIcon,
 } from "lucide-react";
 import { SobrePainel } from "./SobrePainel";
@@ -108,6 +109,7 @@ export function Sidebar({
     { href: "/sobreposicoes", label: "Sobreposições", icon: Layers, count: counts.sobreposicoesPendentes || undefined, adminOnly: true, grupo: "georef" },
     { href: "/verificacao-bairros", label: "Verificação de bairros", icon: MapPin, grupo: "georef" },
     { href: "/mapa-geral", label: "Mapa geral", icon: Route, adminOnly: true, grupo: "georef" },
+    { href: "/pesquisa-ponto", label: "Pesquisa ponto", icon: LocateFixed, adminOnly: true, grupo: "georef" },
     { href: "/recursos-hidricos", label: "Recursos Hídricos", icon: Droplets, grupo: "georef" },
     // Medições
     { href: "/compatibilizacao-medicoes", label: "Compatibilização de medições", icon: Scale, grupo: "medicoes" },
